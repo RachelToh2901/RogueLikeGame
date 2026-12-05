@@ -184,50 +184,114 @@ java -cp build game.Application
 
 ## Assignment notes
 
-The rest of this README is the original FIT2099 assignment write-up. It explains how the creative-mode requirements were met.
+This game was built over three FIT2099 assignments by a team of three: **Rachel (Toh Xiao Ying)**, **Stanley Ng** and **Deeksha**. This section summarises what each assignment asked for and how the team designed it. The full write-ups are the design rationale PDFs in the design-doc folders.
 
-#### Requirements Implemented for Creative Mode
+| Assignment | Goal | Design documents |
+|---|---|---|
+| **1** | Design only: UML class diagrams, sequence diagrams and a design rationale for the base game | [`docs/`](docs) ([Design Rationale](docs/DESIGN%20RATIONALE.pdf), [Work Breakdown Agreement](docs/Work_Breakdown_Agreement.txt)) |
+| **2** | Implement the base game: player, Estus Flask, bonfire, souls, enemies, terrains, soft reset, weapons, vendor | [`assignment 2 design docs/`](assignment%202%20design%20docs) ([Design Rationale](assignment%202%20design%20docs/Assignment%202%20Design%20Rationale.pdf)) |
+| **3** | Extend the game: a second map, an upgraded bonfire, a second boss, plus two **creative-mode** features the team designed (C4 Bomb and Invisibility) | [`assignment 3 design docs/`](assignment%203%20design%20docs) ([Design Rationale](assignment%203%20design%20docs/Assignment%203%20Design%20Rationale-4.pdf)) |
 
-### Requirement 4: C4 Bomb
+Throughout, the design aimed to make the game easy to extend. It does this with inheritance from the engine's classes (`Actor`, `Item`, `Ground`, `Action`), shared abstract classes (`Enemies`, `MeleeWeapon`, `PurchaseAction`, `Worldmap`), and the SOLID and DRY principles.
 
-Souls can be traded by the Player to buy a new item called C4 Bomb through the Vendor. 
-The price of the C4 Bomb will be 200 souls. The player can place the bomb anywhere on 
-the map(as long as the Player can enter that area), but the bomb will only activate if
-it is dropped on Dirt ground, otherwise it will just deactivate (do nothing). 
+### Assignment 2 – Base game
 
-Once the Player drops the bomb, it will take 2 turns before the bomb explodes and causes
-damage to actors that are in the surrounding area, including the player himself. The 
-damage caused by the bomb will be 50 hit points. If an actor is still conscious after 
-receiving damage, he will be stunned for a turn.
+#### Requirement 1: Player and Estus Flask
+- The player's HP is printed every turn from `Player.playTurn()` with the engine's `Display`. No new health system was needed (DRY).
+- `EstusFlask` extends `Item`. The player starts with it, and it can't be dropped because `getDropAction()` returns `null`. It has **3 charges**, and its menu description shows the charges left.
+- `DrinkEstusFlaskAction` extends `Action` and heals the player by **40% of max HP**, using one charge (Single Responsibility).
+
+#### Requirement 2: Bonfire
+- `Bonfire` extends `Ground` rather than `Actor`, because a bonfire doesn't need HP or the ability to be hurt. It is placed on the map as `B`.
+- `canActorEnter()` only lets actors with the `REST` ability enter, so enemies can't. A general `Bonfire` class, instead of a hard-coded *Firelink Shrine*, makes it easy to add more bonfires (which Assignment 3 does).
+
+#### Requirement 3: Souls
+- `Player` and `Enemies` implement the `Soul` interface (`addSouls`, `subtractSouls`, `transferSouls`).
+- Each enemy carries a soul reward. When it dies, `die()` calls `transferSouls()` to give the reward to the player. Rewards: Undead **50**, Skeleton **250**, Lords of Cinder **5000**.
+
+#### Requirement 4: Enemies
+- An abstract `Enemies` class extends `Actor` and implements `Resettable` and `Soul`. It holds the behaviour list, initial location and soul reward, so a new enemy only needs a small subclass (Open/Closed).
+- Enemies **wander** (`WanderBehaviour`) until the player comes close. Then they **follow and attack** (`FollowBehaviour`), and sometimes use their weapon's active skill.
+- **Undead** (`U`, 50 HP): spawned by Cemeteries. Each turn it has a **10% chance to die instantly** (`DieByChanceAction`). Attacks with an intrinsic weapon that deals 20 damage.
+- **Skeleton** (`S`, 100 HP): randomly holds a Broadsword or a Giant Axe, and has a **50% chance to revive** the first time it dies.
+- **Yhorm the Giant** (`Y`, `LordOfCinder`, 500 HP): below **50% HP** he enters **Ember Form**. His machete's hit rate goes up by 30, and he switches to `EnragedBossFollowBehavior`, which extends `FollowBehaviour`. That behaviour sets the dirt around him on fire as `BurningGround` (`v`). Burning ground lasts 3 turns and deals **25 damage** to anyone other than Yhorm standing on it. When he dies he drops **Cinders of a Lord**.
+
+#### Requirement 5: Terrains – Valley and Cemetery
+- `Cemetery` (`C`) extends `Ground`. In `tick()` it has a **25% chance** each turn to spawn an Undead on nearby Dirt.
+- `Valley` (`+`) extends `Ground`. Stepping on it kills the player, which triggers the soft reset (Requirement 6).
+
+#### Requirement 6: Soft reset and dying
+- `Player` implements `Resettable`. `ResetAction` goes through the `ResetManager` singleton, so resetting is in one place and can't happen by accident (encapsulation).
+- **Resting at a bonfire** restores HP, refills the Estus Flask to 3 charges, and resets the enemies.
+- **Dying** drops a **Token of Souls** (`$`) holding your souls where you died. You can pick it up later with `RetrieveSoulAction`. Then the same reset runs and you go back to the bonfire. The same `ResetAction` handles both cases (DRY).
+
+#### Requirement 7: Weapons
+All weapons extend `MeleeWeapon`, so new weapons are easy to add (Open/Closed). Active skills extend the engine's `WeaponAction`.
+
+| Weapon | Holder / source | Special |
+|---|---|---|
+| Broadsword (`1`) | Vendor, Skeletons | 20% chance to deal double damage |
+| Giant Axe (`T`) | Vendor, Skeletons | Active skill **Spin Attack** (`SpinAttackAction`): hits every adjacent actor for half the weapon's damage |
+| Storm Ruler (`7`) | Lies next to Yhorm | **Charge** (`ChargeAction`) builds up charges. **Wind Slash** (`WindSlashAction`) deals double damage to an adjacent Lord of Cinder and stuns him |
+| Yhorm's Giant Machete (`L`) | Yhorm | Hit rate +30 in Ember Form |
+
+#### Requirement 8: Vendor
+- `Vendor` (`F`) extends `Ground` and stands next to the starting bonfire.
+- Purchases are actions. `PurchaseWeaponAction` swaps the player's weapon for the bought one, and `PurchaseBroadswordAction`, `PurchaseGiantAxeAction` and `PurchaseStatAction` (+25 max HP) build on it. Each checks the player has enough souls and shows a message if not. In Assignment 3 this became the abstract `PurchaseAction` base class, so new shop items (C4 Bomb, Invisible Cloak) only need a small subclass.
+
+### Assignment 3 – Extending the game
+
+#### Requirement 1: New map and Fog Door
+- An abstract `Worldmap` class defines what every map provides: `spawnEnemies()`, `spawnFogDoor()`, `spawnBonfire()`, `getGameMap()` and `getFogDoorLocation()`. **`ProfaneCapital`** (the starting map: player, Skeletons, Yhorm and the Storm Ruler) and **`AnorLondo`** (Aldrich the Devourer) extend it, each with its own ASCII layout.
+- `MapsManager` keeps a `HashMap<String, Worldmap>` of all maps. Its `spawnFogDoor()` places a **Fog Door** (`=`) on every map, and stepping through one moves the player to the other map. Passing the manager into the maps (dependency injection) keeps `Application.main` short and makes a third map easy to add.
+
+#### Requirement 2: Updated Bonfire
+- Each map now has its own bonfire, and a bonfire must be **lit** (`LitBonfireAction`) before you can use it.
+- `BonFireManager` keeps a `HashMap` of every registered bonfire and remembers the **last bonfire the player interacted with**.
+- At a lit bonfire you can **rest** (`ResetAction`) or **teleport** to any other lit bonfire (`TeleportToBonfireAction`, which extends `MoveActorAction`).
+- When you die you respawn at the **last bonfire you lit or teleported to**, not always at Firelink Shrine.
+
+#### Requirement 3: Aldrich the Devourer (second Lord of Cinder)
+- `AldrichTheDevourer` (`A`, 350 HP, 5000 souls) extends `Enemies`. It reuses the follow/wander logic and resets to its starting location when the world resets.
+- It holds the **Darkmoon Longbow** (`D`), a long-ranged weapon that has a 15% chance to deal double damage and can't be dropped.
+- `RangeAttackAction` lets Aldrich shoot the player from a distance (within a 3×3 range). It checks the ground in between with `blocksThrownObjects()`, so walls block arrows.
+
+#### Requirement 4: C4 Bomb (creative mode)
+
+Souls can be traded by the Player to buy a new item called C4 Bomb through the Vendor. The price of the C4 Bomb will be 200 souls. The player can place the bomb anywhere on the map (as long as the Player can enter that area), but the bomb will only activate if it is dropped on Dirt ground, otherwise it will just deactivate (do nothing).
+
+Once the Player drops the bomb, it will take 2 turns before the bomb explodes and causes damage to actors that are in the surrounding area, including the player himself. The damage caused by the bomb will be 50 hit points. If an actor is still conscious after receiving damage, he will be stunned for a turn.
 
 The bomb can only be activated once, then it will be removed from the map after it has been used.
 
+**How it works**
+- `C4Bomb` (`X`) extends `Item`. It can't be picked up again once dropped (`getPickUpAction()` returns `null`). Its `tick()` deactivates it straight away if it isn't on Dirt. After 2 turns it turns its own square and the Dirt around it into `BombedGround` (`x`), then removes itself.
+- `BombedGround` extends `Ground`. Any actor on it takes **50 damage**, and survivors get the **`STUNNED`** status. After a few turns it turns back into Dirt.
+- `CleanBattleField` removes any actor killed by the blast. For an enemy, that means giving its souls to the player; for the player, it triggers the normal death reset.
+- `PurchaseC4BombAction` extends `PurchaseAction` so the bomb can be bought from the Vendor.
 
+| Requirements | Features (HOW) / Our approach |
+|---|---|
+| Must use at least two (2) classes from the engine package. | `Item`, `Ground`, `Location`, `Exit`, `GameMap` and `Display` from the engine are used. |
+| Must use/re-use at least one (1) existing feature. | The C4 Bomb is bought from the **Vendor** implemented in Assignment 2, and reuses the **souls** system and the **death/reset** logic. |
+| Must use existing or create new abstraction/interfaces. | `PurchaseC4BombAction` extends the abstract `PurchaseAction`. `C4Bomb` extends the abstract engine class `Item`, and `BombedGround` extends the abstract `Ground`. |
+| Must use existing or create new capabilities. | The **`STUNNED`** status: an actor that survives the blast is given `STUNNED` and loses its next turn. |
+| Must explain why it adheres to the SOLID principles. | **Single Responsibility:** `C4Bomb` only handles the countdown, `BombedGround` only handles damage and stun, `CleanBattleField` only handles removing dead actors, and `PurchaseC4BombAction` only handles the purchase. **Liskov Substitution:** `PurchaseC4BombAction`, `C4Bomb` and `BombedGround` can be used anywhere their parent classes (`PurchaseAction`, `Item`, `Ground`) are expected. **Open/Closed:** the feature is added through new subclasses without changing the Vendor or engine code. |
 
-|                     Requirements                           |   Features (HOW)/ Your Approach / Your Answer   |
-| ---------------------------------------------------------- | ----------------------------------------------- |
-| Must use at least two (2) classes from the engine package. |   Classes like Location and Exit from the engine package are being used for this requirement. (there are more classes from engine package being used) |
-| Must use/re-use at least one (1) existing feature          |   The C4 bomb can be purchased from the Vendor which we have implemented in assignment 2                                             | 
-| Must use existing or create new abstraction/interfaces     |   Purchase of this C4Bomb will be done using PurchaseC4BombAction which extends from the PurchaseAction class which is an abstract class |
-| Must use existing or create new capabilities.              |   We have made use of the STUNNED capability.When an actor receives damage by stepping on the bombed ground and he is still conscious, this actor will be added a capability of  STUNNED status. |
-| Must explain why it adheres to the SOLID principles.       |   We have created a new class for the C4 bomb. This abides by the Single Responsibility principle as the class has only one responsibility. This one class contains all the functionality needed to support that responsibility. We have also created a PurchaseC4BombAction class which extends the PurchaseAction class so that the Player can purchase the bomb through the Vendor. This abides by Liskov Substitution Principle as the PurchaseC4BombAction inherits its functions and abilities from its parent class                                            |  
+#### Requirement 5: Invisibility (creative mode)
 
+Souls can be traded by the Player to buy a new item called Invisible Cloak which makes the Player invisible to enemies. The price of the Invisible Cloak is 500 souls. The Player can use the cloak at any time. While the cloak is in use, the player is invisible on the map. Enemies stop attacking the player if they already were, and go back to wandering. If no enemy is attacking the player, enemies ignore the player even when nearby. The invisibility lasts **3 turns**, after which the cloak can be used again.
 
-### Requirement 5:  Invisibility
+**How it works**
+- `InvisibleCloak` (`?`) extends `Item`. It offers `InvisibleAction` as an allowable action. Its `tick()` counts the turns while the cloak is in use, and after 3 turns it removes the `INVISIBLE` status and resets.
+- `InvisibleAction` extends `Action`. It gives the player the new **`INVISIBLE`** status and marks the cloak as in use.
+- Enemies check for `INVISIBLE` before following or attacking, so they ignore an invisible player.
+- `PurchaseInvisibleCloak` extends `PurchaseAction` so the cloak can be bought from the Vendor.
 
-Souls can be traded by the Player to buy a new item called invisibility cloak which makes the Player invisible 
-to enemies. The price of the invisibility cloak will be 500 Souls. The Player can equip the cloak anytime. If the 
-invisible cloak is used, the player will be invisible in the map, enemies will stop attacking the player if they are 
-already attacking, and continue their wandering behaviour. If no enemy is attacking player, enemies will ignore the 
-presence of the player even if player is nearby.
-
-
-
-||                     Requirements                           |   Features (HOW)/ Your Approach / Your Answer   |
-| ---------------------------------------------------------- | ----------------------------------------------- |
-| Must use at least two (2) classes from the engine package. |  We have created 3 new classes- InvisibleCloak, InvisibleAction and PurchaseInvisibleCloak. The Invisible cloak extends the Item class and the InvisibleAction extends the Action class                                              |
-| Must use/re-use at least one (1) existing feature          |  The invisible cloak can be purchased from the Vendor which we have implemented in assignment 2                                              | 
-| Must use existing or create new abstraction/interfaces     |  Purchase of this C4Bomb will be done using PurchaseC4BombAction which extends from the PurchaseAction class which is an abstract class.                                              |  
-| Must use existing or create new capabilities.              |  We have created a new capability called INVISIBLE. When the player executes InvisibleAction, this INVISIBLE status will be added to the player as a new capability.                                               |
-| Must explain why it adheres to the SOLID principles.       |  We have created a new class for the invisible cloak, this abides by the single responsibility principle as the class has only one responsibility. This one class contains all the functionality needed to support that responsibility. We have also created a PurchaseInvisibleCloak class which extends the PurchaseAction class so that the Player can purchase the Invisible Cloak through the Vendor. This abides by Liskov Substitution Principle as the PurchaseInvisibleCloak class inherits its functions and abilities from its parent class
-|
+| Requirements | Features (HOW) / Our approach |
+|---|---|
+| Must use at least two (2) classes from the engine package. | Three new classes build on the engine: `InvisibleCloak` extends `Item`, `InvisibleAction` extends `Action`, and `PurchaseInvisibleCloak` builds on the engine's `Action` through `PurchaseAction`. `Actor` and `Location` are also used. |
+| Must use/re-use at least one (1) existing feature. | The cloak is bought from the **Vendor** implemented in Assignment 2 with **souls**, and enemies fall back to their existing **`WanderBehaviour`**. |
+| Must use existing or create new abstraction/interfaces. | `PurchaseInvisibleCloak` extends the abstract `PurchaseAction`. `InvisibleCloak` extends the abstract engine class `Item`, and `InvisibleAction` extends the abstract `Action`. |
+| Must use existing or create new capabilities. | A new capability, **`INVISIBLE`** (in `enums/Status`), is added to the player when `InvisibleAction` runs and removed after 3 turns. |
+| Must explain why it adheres to the SOLID principles. | **Single Responsibility:** `InvisibleCloak` only tracks how long the effect lasts, `InvisibleAction` only applies it, and `PurchaseInvisibleCloak` only handles the purchase. **Liskov Substitution:** `PurchaseInvisibleCloak`, `InvisibleCloak` and `InvisibleAction` can be used anywhere their parent classes are expected. **Open/Closed:** invisibility is added through a new capability and new subclasses, without rewriting the enemy classes' structure. |
